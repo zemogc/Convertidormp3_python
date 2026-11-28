@@ -1,4 +1,5 @@
-# Actualizaciones semanales y agrupadas: un solo PR por ecosistema, para no llenar el repositorio de PR sueltos.
+# Actualizaciones semanales y agrupadas (un PR por ecosistema). Los saltos de version mayor se ignoran:
+# se hacen a mano, con pruebas, cuando convenga.
 version: 2
 updates:
   - package-ecosystem: "pip"
@@ -10,6 +11,9 @@ updates:
     groups:
       dependencias:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "pip"
     directory: "/src/auth"
@@ -20,6 +24,9 @@ updates:
     groups:
       dependencias:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "pip"
     directory: "/src/converter"
@@ -30,6 +37,9 @@ updates:
     groups:
       dependencias:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "pip"
     directory: "/src/gateway"
@@ -40,6 +50,9 @@ updates:
     groups:
       dependencias:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "pip"
     directory: "/src/notification"
@@ -50,6 +63,9 @@ updates:
     groups:
       dependencias:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -60,3 +76,6 @@ updates:
     groups:
       dependencias:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
