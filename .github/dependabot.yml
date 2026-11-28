@@ -1,0 +1,62 @@
+# Actualizaciones semanales y agrupadas: un solo PR por ecosistema, para no llenar el repositorio de PR sueltos.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
+
+  - package-ecosystem: "pip"
+    directory: "/src/auth"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
+
+  - package-ecosystem: "pip"
+    directory: "/src/converter"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
+
+  - package-ecosystem: "pip"
+    directory: "/src/gateway"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
+
+  - package-ecosystem: "pip"
+    directory: "/src/notification"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    groups:
+      dependencias:
+        patterns: ["*"]
