@@ -1,5 +1,4 @@
 import pytest
-
 from gateway.options import OptionsError, parse_options, parse_time
 
 

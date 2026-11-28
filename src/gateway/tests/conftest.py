@@ -2,7 +2,6 @@ import io
 import itertools
 
 import pytest
-
 from gateway.app import create_app
 from gateway.config import Config
 from gateway.publisher import QueueUnavailable
