@@ -1,11 +1,10 @@
 import json
 
 import pytest
-from prometheus_client import REGISTRY
-
 from converter.config import Config
 from converter.ffmpeg import PermanentError
 from converter.worker import Worker
+from prometheus_client import REGISTRY
 
 CONFIG = Config(max_attempts=3)
 
