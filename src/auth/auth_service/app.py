@@ -10,7 +10,8 @@ from . import tokens
 from .config import Config
 from .db import UserExists, UserRepository, init_schema, make_engine
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Sin ":": el login usa Basic auth, que separa usuario y contraseña en el primer ":".
+EMAIL_RE = re.compile(r"^[^@\s:]+@[^@\s:]+\.[^@\s:]+$")
 MIN_PASSWORD = 8
 
 # Hash fijo para comparar cuando el usuario no existe: el login tarda lo mismo
