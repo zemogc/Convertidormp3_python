@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 import uuid
 from functools import wraps
 from pathlib import PurePath
@@ -347,8 +348,15 @@ def _sha256(stream) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def _keep_marks(match: re.Match) -> str:
+    # \w no incluye las marcas combinantes (vocales del hindi, tildes en NFD...).
+    run = match.group()
+    return run if all(unicodedata.category(c).startswith("M") for c in run) else "_"
+
+
 def _output_name(filename: str, fmt: str) -> str:
-    stem = _UNSAFE_NAME.sub("_", PurePath(filename.replace("\\", "/")).stem).strip(" ._")
+    stem = unicodedata.normalize("NFC", PurePath(filename.replace("\\", "/")).stem)
+    stem = _UNSAFE_NAME.sub(_keep_marks, stem).strip(" ._")
     return f"{stem or 'audio'}.{fmt}"
 
 

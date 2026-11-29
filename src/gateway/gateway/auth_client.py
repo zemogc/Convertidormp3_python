@@ -28,7 +28,8 @@ class AuthClient:
         return self._post("/register", json={"email": email, "password": password})
 
     def login(self, email: str, password: str) -> tuple[int, dict]:
-        return self._post("/login", auth=(email, password))
+        # requests codifica las tuplas str en latin-1; la UI y auth usan UTF-8.
+        return self._post("/login", auth=(email.encode(), password.encode()))
 
     def validate(self, token: str) -> dict | None:
         status, body = self._post("/validate", headers={"Authorization": f"Bearer {token}"})
