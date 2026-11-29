@@ -65,6 +65,11 @@ def test_register_validation(client, email, password):
     assert register(client, email, password).status_code == 400
 
 
+@pytest.mark.parametrize("body", [["ana@example.com", "supersecreta"], "ana@example.com", 7])
+def test_register_rejects_non_object_json(client, body):
+    assert client.post("/register", json=body).status_code == 400
+
+
 def test_login_wrong_password(client):
     register(client)
     resp = client.post("/login", headers=basic("ana@example.com", "otra-clave"))

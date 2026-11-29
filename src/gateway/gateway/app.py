@@ -125,7 +125,10 @@ def create_app(
 
     @app.post("/api/register")
     def register():
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        # Un JSON que no es objeto (lista, texto) no tiene .get: seria un 500.
+        if not isinstance(body, dict):
+            return error("se esperaba un objeto JSON con email y password", 400)
         try:
             status, payload = auth.register(body.get("email", ""), body.get("password", ""))
         except AuthUnavailable:

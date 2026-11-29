@@ -39,7 +39,9 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
 
     @app.post("/register")
     def register():
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            body = {}  # lista, texto o numero: se valida como si faltaran los campos (400)
         email = str(body.get("email", "")).strip().lower()
         password = str(body.get("password", ""))
         if not EMAIL_RE.match(email):
