@@ -31,6 +31,26 @@ def declare_queues(channel, config: Config) -> None:
     )
 
 
+def process(worker: Worker, body: bytes, publish, config: Config) -> None:
+    """Procesa un mensaje; si algo inesperado escapa del worker, el trabajo no se pierde.
+
+    Worker.handle captura los errores de conversion, pero no los de la base de datos
+    (p. ej. Mongo caido durante jobs.start o al registrar un reintento). Antes ese
+    mensaje se confirmaba igual y el trabajo quedaba "processing" para siempre; ahora
+    vuelve a la cola de reintento (con su espera) para procesarse cuando haya base.
+    """
+    try:
+        worker.handle(body, publish)
+    except Exception:
+        log.exception("Error inesperado procesando un mensaje; se reprograma")
+        try:
+            message = json.loads(body)
+        except ValueError:
+            publish(config.dead_letter_queue, {"raw": body.decode(errors="replace")})
+        else:
+            publish(config.retry_queue, message)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     config = Config.from_env()
@@ -58,7 +78,7 @@ def main() -> None:
 
     def work(delivery_tag: int, body: bytes) -> None:
         try:
-            worker.handle(body, publish)
+            process(worker, body, publish, config)
         finally:
             threadsafe(channel.basic_ack, delivery_tag)
 

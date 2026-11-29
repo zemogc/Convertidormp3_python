@@ -25,14 +25,21 @@ def test_minimal_mp3_command():
 def test_trim_uses_fast_seek_before_input():
     cmd = ffmpeg.build_command("in", "out.mp3", opts(start=10.5, end=40))
     i = cmd.index("-i")
-    assert cmd.index("-ss") < i and cmd[cmd.index("-ss") + 1] == "10.5"
-    assert cmd.index("-t") < i and cmd[cmd.index("-t") + 1] == "29.5"
+    assert cmd.index("-ss") < i and cmd[cmd.index("-ss") + 1] == "10.500"
+    assert cmd.index("-t") < i and cmd[cmd.index("-t") + 1] == "29.500"
 
 
 def test_only_end_trims_from_beginning():
     cmd = ffmpeg.build_command("in", "out.mp3", opts(end=30))
     assert "-ss" not in cmd
-    assert cmd[cmd.index("-t") + 1] == "30"
+    assert cmd[cmd.index("-t") + 1] == "30.000"
+
+
+def test_long_and_precise_trims_use_fixed_decimals():
+    # Con ":g" salian -t 3.5856e+06 (ffmpeg lo rechaza) y -ss 10800.2 (50 ms de error).
+    cmd = ffmpeg.build_command("in", "out.mp3", opts(start=10800.25, end=999 * 3600))
+    assert cmd[cmd.index("-ss") + 1] == "10800.250"
+    assert cmd[cmd.index("-t") + 1] == "3585599.750"
 
 
 def test_normalize_and_metadata():
