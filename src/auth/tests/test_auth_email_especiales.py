@@ -16,7 +16,6 @@ def client():
     return create_app(cfg, make_engine("sqlite:///:memory:")).test_client()
 
 
-
 @pytest.mark.parametrize(
     "email", ["ana:musica@example.com", "ana,victima@example.com", "ana;b@example.com"]
 )
