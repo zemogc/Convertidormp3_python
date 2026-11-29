@@ -4,5 +4,5 @@
 fb7eebb663320c73641b8e16fecbbff604c72255:README.md:curl-auth-user:94
 # Pruebas: clave HS256 fija solo para firmar tokens dentro de la suite.
 bd26c341e5b1d438b489072b988bfcba836fe06d:src/auth/tests/test_auth.py:generic-api-key:9
-# Pruebas del login UTF-8 (rama fix/login-utf8): clave de pruebas, sin valor real.
+# Pruebas del login UTF-8: la misma clave de pruebas; ya no está como literal, pero queda en este commit.
 2c60b5bff6048857a1c88697d0cc67256ac66eae:src/gateway/tests/test_auth_client_utf8.py:generic-api-key:17

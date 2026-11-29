@@ -118,3 +118,8 @@ def test_admin_is_bootstrapped(client):
     ]
     resp = client.post("/validate", headers={"Authorization": f"Bearer {token}"})
     assert resp.json["admin"] is True
+
+
+def test_email_with_colon_is_rejected(client):
+    # Basic auth separa en el primer ":", así que ese correo nunca podría iniciar sesión.
+    assert register(client, email="a:b@example.com").status_code == 400
