@@ -10,7 +10,10 @@ from collections.abc import Callable, Iterable
 CODECS = {
     "mp3": ["-c:a", "libmp3lame", "-id3v2_version", "3"],
     "m4a": ["-c:a", "aac", "-movflags", "+faststart"],
-    "ogg": ["-c:a", "libvorbis"],
+    # libvorbis solo acepta un rango de bitrate que depende de canales y frecuencia: sin
+    # fijarlos, una fuente mono o 5.1 fallaba con bitrates validos del gateway (64-320k).
+    # En estereo a 44,1 kHz se acepta todo ese rango.
+    "ogg": ["-c:a", "libvorbis", "-ac", "2", "-ar", "44100"],
     "opus": ["-c:a", "libopus"],
     "flac": ["-c:a", "flac"],
     "wav": ["-c:a", "pcm_s16le"],

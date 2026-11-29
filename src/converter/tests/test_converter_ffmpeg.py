@@ -214,3 +214,41 @@ def test_probe_measures_streamed_files_without_duration(tmp_path):
     video = tmp_path / "streamed.mkv"
     video.write_bytes(data)
     assert ffmpeg.probe(str(video)) == pytest.approx(7.0, abs=0.1)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    "channels,rate,bitrate",
+    [(1, 48000, 256), (1, 44100, 320), (1, 22050, 128), (6, 48000, 64)],
+)
+def test_ogg_accepts_allowed_bitrates_with_mono_or_surround_audio(
+    tmp_path, channels, rate, bitrate
+):
+    # Nota de voz o grabacion de pantalla (mono) o pelicula (5.1): antes libvorbis rechazaba
+    # estos bitrates validos y ffmpeg terminaba sin escribir nada.
+    video = tmp_path / "in.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=2:size=64x64",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=duration=2:sample_rate={rate}",
+            "-ac",
+            str(channels),
+            "-shortest",
+            str(video),
+        ],
+        check=True,
+    )
+    options = opts(format="ogg", bitrate=bitrate)
+    out = tmp_path / "out.ogg"
+    total = ffmpeg.clip_duration(ffmpeg.probe(str(video)), options)
+    ffmpeg.convert(str(video), str(out), options, total, lambda _: None)
+    assert out.stat().st_size > 0

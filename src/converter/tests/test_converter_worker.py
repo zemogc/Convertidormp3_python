@@ -275,3 +275,37 @@ def test_metrics_count_results():
     assert metric("converter_audio_seconds_total") == audio_before + 12.5
     assert metric("converter_job_duration_seconds_count") == runs_before + 2
     assert metric("converter_jobs_in_progress") == 0
+
+
+class _WorkerKilled(BaseException):
+    """El proceso muere a mitad de ffmpeg (OOMKill, desalojo): no hay ack y RabbitMQ re-entrega."""
+
+
+class _KilledFfmpeg(FakeFfmpeg):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def convert(self, src, dst, options, total, on_progress):
+        self.calls += 1
+        raise _WorkerKilled()
+
+
+def test_redeliveries_after_the_worker_dies_are_bounded_by_max_attempts():
+    jobs, ff = FakeJobs(), _KilledFfmpeg()
+    for _ in range(CONFIG.max_attempts + 3):  # cada re-entrega tras la caida
+        try:
+            run(jobs, ff)
+        except _WorkerKilled:
+            pass
+    # Antes: se convertia en cada re-entrega y el trabajo quedaba en processing para siempre.
+    assert ff.calls == CONFIG.max_attempts
+    assert jobs.doc["status"] == "failed"
+
+
+def test_a_redelivery_after_the_last_attempt_goes_to_the_dead_letter_queue():
+    jobs, ff = FakeJobs(status="processing", attempts=CONFIG.max_attempts), _KilledFfmpeg()
+    _, published = run(jobs, ff)
+    assert ff.calls == 0
+    assert jobs.doc["status"] == "failed"
+    assert published and published[0][0] == CONFIG.dead_letter_queue
