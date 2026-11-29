@@ -14,7 +14,7 @@ from gateway import auth_client
 def auth_app():
     config = Config(
         database_url="sqlite:///:memory:",
-        jwt_secret="test-secret-with-enough-length-for-hs256",
+        jwt_secret="x" * 40,  # clave de pruebas, sin valor real
         jwt_ttl_seconds=60,
         admin_email="admin@example.com",
         admin_password="admin-password",
