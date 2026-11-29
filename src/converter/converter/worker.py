@@ -50,6 +50,14 @@ class Worker:
             log.info("Trabajo %s cancelado antes de empezar", job_id)
             return
         attempt = job["attempts"]
+        if attempt > self.config.max_attempts:
+            # Re-entrega tras morir el worker a mitad de la conversion (OOMKill, desalojo): el
+            # except de abajo nunca corrio, asi que sin esto se convertia sin limite y el trabajo
+            # quedaba en processing para siempre, contando para el limite de activos del usuario.
+            metrics.JOBS.labels("failed").inc()
+            reason = f"fallo tras {attempt - 1} intentos: el worker se detuvo durante la conversion"
+            self._fail(job, reason, message, publish)
+            return
         log.info("Trabajo %s: intento %d/%d", job_id, attempt, self.config.max_attempts)
         started = time.perf_counter()
         try:

@@ -25,14 +25,21 @@ def test_minimal_mp3_command():
 def test_trim_uses_fast_seek_before_input():
     cmd = ffmpeg.build_command("in", "out.mp3", opts(start=10.5, end=40))
     i = cmd.index("-i")
-    assert cmd.index("-ss") < i and cmd[cmd.index("-ss") + 1] == "10.5"
-    assert cmd.index("-t") < i and cmd[cmd.index("-t") + 1] == "29.5"
+    assert cmd.index("-ss") < i and cmd[cmd.index("-ss") + 1] == "10.500"
+    assert cmd.index("-t") < i and cmd[cmd.index("-t") + 1] == "29.500"
 
 
 def test_only_end_trims_from_beginning():
     cmd = ffmpeg.build_command("in", "out.mp3", opts(end=30))
     assert "-ss" not in cmd
-    assert cmd[cmd.index("-t") + 1] == "30"
+    assert cmd[cmd.index("-t") + 1] == "30.000"
+
+
+def test_long_and_precise_trims_use_fixed_decimals():
+    # Con ":g" salian -t 3.5856e+06 (ffmpeg lo rechaza) y -ss 10800.2 (50 ms de error).
+    cmd = ffmpeg.build_command("in", "out.mp3", opts(start=10800.25, end=999 * 3600))
+    assert cmd[cmd.index("-ss") + 1] == "10800.250"
+    assert cmd[cmd.index("-t") + 1] == "3585599.750"
 
 
 def test_normalize_and_metadata():
@@ -207,3 +214,41 @@ def test_probe_measures_streamed_files_without_duration(tmp_path):
     video = tmp_path / "streamed.mkv"
     video.write_bytes(data)
     assert ffmpeg.probe(str(video)) == pytest.approx(7.0, abs=0.1)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    "channels,rate,bitrate",
+    [(1, 48000, 256), (1, 44100, 320), (1, 22050, 128), (6, 48000, 64)],
+)
+def test_ogg_accepts_allowed_bitrates_with_mono_or_surround_audio(
+    tmp_path, channels, rate, bitrate
+):
+    # Nota de voz o grabacion de pantalla (mono) o pelicula (5.1): antes libvorbis rechazaba
+    # estos bitrates validos y ffmpeg terminaba sin escribir nada.
+    video = tmp_path / "in.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=2:size=64x64",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=duration=2:sample_rate={rate}",
+            "-ac",
+            str(channels),
+            "-shortest",
+            str(video),
+        ],
+        check=True,
+    )
+    options = opts(format="ogg", bitrate=bitrate)
+    out = tmp_path / "out.ogg"
+    total = ffmpeg.clip_duration(ffmpeg.probe(str(video)), options)
+    ffmpeg.convert(str(video), str(out), options, total, lambda _: None)
+    assert out.stat().st_size > 0
