@@ -10,7 +10,10 @@ from . import tokens
 from .config import Config
 from .db import UserExists, UserRepository, init_schema, make_engine
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Sin los especiales de RFC 5322: ':' rompe el login Basic (usuario:clave) y
+# ',' ';' '<' '>' '"' '(' ')' parten la cabecera To en varios destinatarios.
+_ADDR_CHAR = r'[^@\s:,;<>()\[\]\\"]'
+EMAIL_RE = re.compile(rf"^{_ADDR_CHAR}+@{_ADDR_CHAR}+\.{_ADDR_CHAR}+$")
 MIN_PASSWORD = 8
 
 # Hash fijo para comparar cuando el usuario no existe: el login tarda lo mismo

@@ -184,20 +184,26 @@ def create_app(
         }
 
         hit = jobs.find_cached(cache_key)
-        if hit and storage.open_output(hit["output_fid"]) is not None:
+        if hit:
             # Mismo archivo + mismas opciones ya convertido: resultado instantaneo.
-            job.update(
-                status="done",
-                progress=100.0,
-                cached=True,
-                output_fid=hit["output_fid"],
-                output_size=hit.get("output_size"),
-                duration=hit.get("duration"),
-                waveform=hit.get("waveform"),
-            )
-            jobs.create(job)
-            metrics.JOBS_CREATED.labels(options["format"], "true").inc()
-            return jsonify(_public(job)), 200
+            cached = {
+                **job,
+                "status": "done",
+                "progress": 100.0,
+                "cached": True,
+                "output_fid": hit["output_fid"],
+                "output_size": hit.get("output_size"),
+                "duration": hit.get("duration"),
+                "waveform": hit.get("waveform"),
+            }
+            # Se registra la referencia ANTES de comprobar el audio: un borrado
+            # concurrente del original la ve en output_in_use, o ya lo borro y
+            # lo detectamos aqui y se convierte de nuevo.
+            jobs.create(cached)
+            if storage.open_output(hit["output_fid"]) is not None:
+                metrics.JOBS_CREATED.labels(options["format"], "true").inc()
+                return jsonify(_public(cached)), 200
+            jobs.delete(job["_id"])
 
         # Los resultados de cache son gratis; el limite solo frena conversiones reales.
         if jobs.count_active(g.user) >= config.max_active_jobs:
@@ -323,7 +329,9 @@ def create_app(
                 yield data
 
         name = job["output_name"]
-        ascii_name = name.encode("ascii", "ignore").decode() or "audio"
+        stem, _, ext = name.rpartition(".")
+        ascii_stem = stem.encode("ascii", "ignore").decode().strip(" ._") or "audio"
+        ascii_name = f"{ascii_stem}.{ext}"
         return Response(
             chunks(),
             mimetype=MIME_TYPES.get(job["options"]["format"], "application/octet-stream"),
