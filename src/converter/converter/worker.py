@@ -197,13 +197,21 @@ class Worker:
         self.jobs.update(
             job["_id"], status="canceled", progress=0.0, cancel_requested=False, error=None
         )
-        try:
-            self.storage.delete_video(job["video_fid"])
-            self.jobs.update(job["_id"], video_fid=None)
-        except Exception:
-            log.exception("No se pudo borrar el video de %s", job["_id"])
+        self._delete_video(job)
 
     def _fail(self, job: dict, reason: str, message: dict, publish: Publish) -> None:
         log.error("Trabajo %s fallo: %s", job["_id"], reason)
         self.jobs.update(job["_id"], status="failed", error=reason)
         publish(self.config.dead_letter_queue, {**message, "error": reason})
+        # Un trabajo fallido ya no se procesa: su video solo ocupaba GridFS hasta que el
+        # usuario lo borrara (y la UI solo lista los 50 trabajos mas recientes).
+        self._delete_video(job)
+
+    def _delete_video(self, job: dict) -> None:
+        if not job.get("video_fid"):
+            return
+        try:
+            self.storage.delete_video(job["video_fid"])
+            self.jobs.update(job["_id"], video_fid=None)
+        except Exception:
+            log.exception("No se pudo borrar el video de %s", job["_id"])
