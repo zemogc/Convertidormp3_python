@@ -1,5 +1,7 @@
 import json
 import smtplib
+import socket
+import threading
 
 from notification.config import Config
 from notification.consumer import handle
@@ -41,3 +43,44 @@ def test_handle_retries_then_drops():
 def test_handle_drops_malformed_messages():
     assert handle(CONFIG, b"basura", None, send=failing_send) == "drop"
     assert handle(CONFIG, b'{"job_id": "x"}', None, send=failing_send) == "drop"
+
+
+def smtp_server(quit_reply: bytes):
+    """Servidor SMTP minimo en un hilo: acepta un mensaje y responde QUIT con quit_reply."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    received = []
+
+    def serve():
+        with listener:
+            conn, _ = listener.accept()
+        with conn, conn.makefile("rb") as rfile:
+            conn.sendall(b"220 prueba ESMTP\r\n")
+            while line := rfile.readline():
+                command = line.strip().upper()
+                if command.startswith((b"EHLO", b"HELO")):
+                    conn.sendall(b"250 prueba\r\n")
+                elif command == b"DATA":
+                    conn.sendall(b"354 adelante\r\n")
+                    while rfile.readline() not in (b".\r\n", b""):
+                        pass
+                    received.append(True)
+                    conn.sendall(b"250 aceptado\r\n")
+                elif command == b"QUIT":
+                    conn.sendall(quit_reply)
+                    return
+                else:
+                    conn.sendall(b"250 ok\r\n")
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return listener.getsockname()[1], received, thread
+
+
+def test_quit_error_after_delivery_does_not_resend():
+    # El servidor ya acepto el mensaje (250 tras DATA); si QUIT no responde 221,
+    # el email ya se entrego y reintentar lo enviaria por duplicado.
+    port, received, thread = smtp_server(b"451 cierre con error\r\n")
+    config = Config(smtp_host="127.0.0.1", smtp_port=port, max_attempts=3)
+    assert handle(config, BODY, None) == "ack"
+    thread.join(5)
+    assert received == [True]

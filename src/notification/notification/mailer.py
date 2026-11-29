@@ -27,9 +27,20 @@ def build_message(config: Config, to: str, job_id: str, output_name: str) -> Ema
 
 
 def send(config: Config, msg: EmailMessage) -> None:
-    with smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=15) as smtp:
+    smtp = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=15)
+    try:
         if config.smtp_starttls:
             smtp.starttls()
         if config.smtp_user:
             smtp.login(config.smtp_user, config.smtp_password or "")
         smtp.send_message(msg)
+    except BaseException:
+        smtp.close()
+        raise
+    # El mensaje ya fue aceptado: un error al cerrar la sesion (QUIT sin 221, corte) no debe
+    # provocar un reintento, que enviaria el email por duplicado. (El "with" de smtplib lanza
+    # SMTPResponseException si QUIT no responde 221.)
+    try:
+        smtp.quit()
+    except (smtplib.SMTPException, OSError):
+        smtp.close()

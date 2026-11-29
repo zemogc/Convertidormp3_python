@@ -50,6 +50,12 @@ def test_register_and_login_are_proxied(client):
     assert client.post("/api/login").status_code == 401
 
 
+def test_register_rejects_non_object_json(client):
+    # Un JSON valido que no es un objeto (lista, texto, numero) es un 400, no un 500.
+    for body in (["ana@example.com", "12345678"], "ana@example.com", 7):
+        assert client.post("/api/register", json=body).status_code == 400
+
+
 def test_endpoints_require_token(client, upload):
     assert client.get("/api/jobs").status_code == 401
     assert client.get("/api/jobs", headers={"Authorization": "Bearer falso"}).status_code == 401
