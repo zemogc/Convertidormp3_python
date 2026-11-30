@@ -12,7 +12,10 @@ from .db import UserExists, UserRepository, init_schema, make_engine
 
 # Sin los especiales de RFC 5322: ':' rompe el login Basic (usuario:clave) y
 # ',' ';' '<' '>' '"' '(' ')' parten la cabecera To en varios destinatarios.
-_ADDR_CHAR = r'[^@\s:,;<>()\[\]\\"]'
+# Tampoco caracteres de control ni sustitutos sueltos ("\ud800" en el JSON): PostgreSQL
+# rechaza el NUL (DataError) y ningun driver puede codificar un sustituto en UTF-8; ambos
+# acababan en un 500 al guardar el usuario.
+_ADDR_CHAR = r'[^@\s:,;<>()\[\]\\"\x00-\x1f\x7f\ud800-\udfff]'
 EMAIL_RE = re.compile(rf"^{_ADDR_CHAR}+@{_ADDR_CHAR}+\.{_ADDR_CHAR}+$")
 MIN_PASSWORD = 8
 
@@ -48,6 +51,9 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
             return error("email invalido", 400)
         if len(password) < MIN_PASSWORD:
             return error(f"la contrasena debe tener al menos {MIN_PASSWORD} caracteres", 400)
+        if not _utf8(password):
+            # generate_password_hash codifica en UTF-8: un sustituto suelto era un 500.
+            return error("la contrasena tiene caracteres invalidos", 400)
         try:
             repo.create(email, generate_password_hash(password))
         except UserExists:
@@ -59,7 +65,10 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
         auth = request.authorization
         if not auth or not auth.username or not auth.password:
             return error("faltan credenciales", 401)
-        user = repo.get(auth.username.strip().lower())
+        email = auth.username.strip().lower()
+        # Ningun email guardado tiene un NUL, y PostgreSQL lo rechaza en la consulta (DataError,
+        # un 500): se responde como a un usuario inexistente, con el mismo tiempo (hash ficticio).
+        user = repo.get(email) if "\x00" not in email else None
         valid = check_password_hash(user.password_hash if user else _DUMMY_HASH, auth.password)
         if not user or not valid:
             return error("credenciales invalidas", 401)
@@ -79,6 +88,14 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
         return jsonify(email=claims["sub"], admin=bool(claims.get("admin")))
 
     return app
+
+
+def _utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _bootstrap_admin(repo: UserRepository, config: Config) -> None:

@@ -381,7 +381,13 @@ async function watch(id, retries = 0) {
   let finished = false;
   try {
     const resp = await api(`/api/jobs/${id}/events`, { raw: true });
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      // Un 4xx (sesion cerrada, trabajo borrado) no se arregla reintentando. Un 5xx si: es el
+      // 503 del gateway mientras auth reinicia o el 502/504 del ingress durante un despliegue.
+      // Antes cualquier error cortaba el seguimiento y el progreso quedaba congelado.
+      finished = resp.status < 500 && resp.status !== 408 && resp.status !== 429;
+      return;
+    }
     const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     for (;;) {
@@ -395,18 +401,20 @@ async function watch(id, retries = 0) {
         const data = chunk.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("");
         if (!data) continue;
         const job = JSON.parse(data);
+        retries = 0; // llegaron datos: el proximo corte vuelve a empezar el backoff y el cupo
         const el = document.getElementById(`job-${id}`);
         if (el) updateJob(el, job);
         if (FINAL.has(job.status)) finished = true;
       }
     }
   } catch {
-    /* corte de red: se reintenta abajo */
+    /* corte de red: se reintenta en el finally */
   } finally {
     state.watching.delete(id);
-  }
-  if (!finished && state.token && retries < 20) {
-    setTimeout(() => watch(id, retries + 1), Math.min(1000 * 2 ** retries, 10000));
+    // En el finally para que tambien cubra el return de una respuesta de error.
+    if (!finished && state.token && retries < 20) {
+      setTimeout(() => watch(id, retries + 1), Math.min(1000 * 2 ** retries, 10000));
+    }
   }
 }
 

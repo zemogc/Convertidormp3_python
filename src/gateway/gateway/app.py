@@ -94,7 +94,8 @@ def create_app(
     def record_metrics(response):
         endpoint = request.url_rule.rule if request.url_rule else "sin_ruta"
         if endpoint != "/metrics":
-            metrics.REQUESTS.labels(request.method, endpoint, response.status_code).inc()
+            method = metrics.method_label(request.method)
+            metrics.REQUESTS.labels(method, endpoint, response.status_code).inc()
             if "started" in g:
                 metrics.LATENCY.labels(endpoint).observe(time.perf_counter() - g.started)
         return response
