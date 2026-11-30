@@ -154,9 +154,20 @@ class Worker:
         # Videos grabados en streaming (p. ej. .webm del navegador) no traen la
         # duracion en la cabecera; el archivo de salida si, asi que se mide ahi.
         try:
-            return self.ffmpeg.probe(path) or fallback
+            duration = self.ffmpeg.probe(path)
+        except ffmpeg.PermanentError:
+            duration = 0.0  # ffprobe no encuentra audio en la salida
         except Exception:
             return fallback
+        if not duration:
+            # ffmpeg sale con 0 aunque no codifique nada: p. ej. un video de 6 s con audio de
+            # 2 s recortado desde 0:04. Antes el trabajo quedaba "done" con un archivo vacio
+            # (solo cabeceras) y la duracion estimada del recorte.
+            raise ffmpeg.PermanentError(
+                "el resultado no tiene audio: la pista de audio esta vacia "
+                "o termina antes del inicio del recorte"
+            )
+        return duration
 
     def _waveform(self, path: str, total: float, job_id: str) -> list[float] | None:
         # Es un extra visual: si falla, el trabajo igual termina bien.
