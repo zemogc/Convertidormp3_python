@@ -1,9 +1,12 @@
+import contextlib
+import fcntl
 import json
 import logging
 import os
+import shutil
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from . import ffmpeg, metrics
 from .config import Config
@@ -11,6 +14,55 @@ from .config import Config
 log = logging.getLogger(__name__)
 
 Publish = Callable[[str, dict], None]
+
+# Prefijo de los directorios de trabajo; remove_stale_tempdirs borra los que dejo un worker muerto.
+TEMP_PREFIX = "convert-"
+
+
+@contextlib.contextmanager
+def _locked(path: str) -> Iterator[None]:
+    """Marca el directorio como en uso mientras dura la conversion (ver remove_stale_tempdirs)."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+class Superseded(Exception):
+    """Otra entrega del mismo mensaje reclamo el trabajo despues que este intento."""
+
+
+def remove_stale_tempdirs(root: str | None = None) -> int:
+    """Borra los directorios de trabajo que dejo un worker que murio a mitad de una conversion.
+
+    Un OOMKill no ejecuta la limpieza de TemporaryDirectory y /tmp es un emptyDir que sobrevive
+    al reinicio del contenedor: cada caida dejaba el video (hasta 500 MB) y la salida parcial,
+    y al pasar el sizeLimit (2 GiB) el kubelet desaloja el pod. Los directorios de un worker
+    vivo tienen un flock y se respetan. Devuelve cuantos se borraron.
+    """
+    root = root or tempfile.gettempdir()
+    removed = 0
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if not name.startswith(TEMP_PREFIX) or os.path.islink(path) or not os.path.isdir(path):
+            continue
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            continue  # lo esta usando otro proceso
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+            log.warning("Borrado directorio temporal huerfano %s", path)
+        finally:
+            os.close(fd)
+    return removed
 
 
 class Worker:
@@ -32,6 +84,11 @@ class Worker:
         try:
             message = json.loads(body)
             job_id = message["job_id"]
+            # Un id que no es texto llegaria a Mongo como consulta: {"$ne": null} tomaba el
+            # trabajo de otro usuario y {"$x": 1} hacia fallar a Mongo en cada entrega, asi que
+            # el consumer lo reprogramaba cada 5 s para siempre.
+            if not isinstance(job_id, str) or not job_id:
+                raise TypeError(f"job_id invalido: {job_id!r}")
         except (ValueError, KeyError, TypeError):
             log.error("Mensaje invalido descartado: %r", body[:200])
             publish(self.config.dead_letter_queue, {"raw": body.decode(errors="replace")})
@@ -63,6 +120,11 @@ class Worker:
         try:
             with metrics.IN_PROGRESS.track_inprogress():
                 self._convert(job)
+        except Superseded:
+            log.warning(
+                "Trabajo %s: otra entrega lo reclamo; se descarta el intento %d", job_id, attempt
+            )
+            return
         except ffmpeg.Canceled:
             metrics.JOBS.labels("canceled").inc()
             self._canceled(job)
@@ -77,14 +139,18 @@ class Worker:
                 metrics.JOBS.labels("failed").inc()
                 self._fail(job, f"fallo tras {attempt} intentos: {err}", message, publish)
             else:
-                metrics.JOBS.labels("retry").inc()
-                self.jobs.update(
+                # Solo si este intento sigue siendo el dueno: si otra entrega (mensaje duplicado
+                # con 4 replicas) ya lo termino, esto devolvia un trabajo "done" a la cola.
+                requeued = self.jobs.transition(
                     job_id,
+                    attempt,
                     status="queued",
                     progress=0.0,
                     error=f"reintentando ({attempt}/{self.config.max_attempts}): {err}",
                 )
-                publish(self.config.retry_queue, message)
+                if requeued:
+                    metrics.JOBS.labels("retry").inc()
+                    publish(self.config.retry_queue, message)
             return
         finally:
             metrics.DURATION.observe(time.perf_counter() - started)
@@ -105,7 +171,7 @@ class Worker:
 
     def _convert(self, job: dict) -> None:
         job_id, options = job["_id"], job["options"]
-        with tempfile.TemporaryDirectory(prefix="convert-") as tmp:
+        with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as tmp, _locked(tmp):
             src = os.path.join(tmp, "input")
             dst = os.path.join(tmp, f"output.{options['format']}")
             self.storage.download_video(job["video_fid"], src)
@@ -123,9 +189,11 @@ class Worker:
                 dst, job["output_name"], {"job_id": job_id, "owner": job["owner"]}
             )
 
-        # Cierre atomico: solo pasa a 'done' si nadie pidio cancelar mientras tanto.
+        # Cierre atomico: solo pasa a 'done' si nadie pidio cancelar mientras tanto y ninguna
+        # otra entrega del mismo mensaje reclamo el trabajo despues que este intento.
         finished = self.jobs.finish(
             job_id,
+            attempt=job["attempts"],
             status="done",
             progress=100.0,
             output_fid=output_fid,
@@ -136,6 +204,8 @@ class Worker:
         )
         if not finished:
             self.storage.delete_output(output_fid)
+            if self._superseded(job):
+                raise Superseded()
             raise ffmpeg.Canceled()
         metrics.AUDIO_SECONDS.inc(duration)
         # El video original ya no hace falta: libera espacio en GridFS.
@@ -145,6 +215,14 @@ class Worker:
         except Exception:
             log.exception("No se pudo borrar el video de %s", job_id)
         log.info("Trabajo %s listo (%d bytes)", job_id, size)
+
+    def _superseded(self, job: dict) -> bool:
+        current = self.jobs.get(job["_id"])
+        return (
+            current is None
+            or current["status"] != "processing"
+            or current["attempts"] != job["attempts"]
+        )
 
     def _check_canceled(self, job_id: str) -> None:
         if self.jobs.cancel_requested(job_id):

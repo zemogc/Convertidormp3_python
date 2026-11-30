@@ -58,18 +58,38 @@ class MongoJobs:
     def update(self, job_id: str, **fields) -> None:
         self.col.update_one({"_id": job_id}, {"$set": {**fields, "updated_at": utcnow()}})
 
-    def finish(self, job_id: str, **fields) -> bool:
-        """Marca el trabajo como terminado salvo que se haya pedido cancelarlo."""
+    def finish(self, job_id: str, *, attempt: int, **fields) -> bool:
+        """Marca el trabajo como terminado salvo que se haya pedido cancelarlo.
+
+        Como transition, solo aplica si `attempt` sigue siendo el intento en curso.
+        """
         result = self.col.update_one(
-            {"_id": job_id, "cancel_requested": {"$ne": True}},
+            {**self._owned_by(job_id, attempt), "cancel_requested": {"$ne": True}},
             {"$set": {**fields, "updated_at": utcnow()}},
         )
         return result.matched_count == 1
 
+    def transition(self, job_id: str, attempt: int, **fields) -> bool:
+        """Cambia el estado solo si el intento `attempt` sigue siendo el dueno del trabajo.
+
+        Un mensaje duplicado (re-publicacion del gateway, reintento + caida antes del ack) puede
+        procesarse a la vez en otra replica: start lo reclama con un intento mayor y el
+        intento viejo ya no debe escribir el resultado. Devuelve False si no aplico.
+        """
+        result = self.col.update_one(
+            self._owned_by(job_id, attempt), {"$set": {**fields, "updated_at": utcnow()}}
+        )
+        return result.matched_count == 1
+
+    @staticmethod
+    def _owned_by(job_id: str, attempt: int) -> dict:
+        return {"_id": job_id, "status": "processing", "attempts": attempt}
+
     def report_progress(self, job_id: str, progress: float) -> bool:
         """Guarda el progreso y devuelve True si el usuario pidio cancelar."""
         doc = self.col.find_one_and_update(
-            {"_id": job_id},
+            # Un intento viejo (mensaje duplicado) no pisa el 100 de un trabajo ya terminado.
+            {"_id": job_id, "status": "processing"},
             {"$set": {"progress": progress, "updated_at": utcnow()}},
             projection={"cancel_requested": 1},
         )

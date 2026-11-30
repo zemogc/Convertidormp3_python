@@ -9,7 +9,7 @@ from pymongo import MongoClient
 
 from .config import Config
 from .stores import GridStorage, MongoJobs
-from .worker import Worker
+from .worker import Worker, remove_stale_tempdirs
 
 log = logging.getLogger("converter")
 
@@ -53,6 +53,8 @@ def process(worker: Worker, body: bytes, publish, config: Config) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # Antes de tomar mensajes: lo que dejo en /tmp un worker muerto (OOMKill) en este pod.
+    remove_stale_tempdirs()
     config = Config.from_env()
     start_http_server(config.metrics_port)
     mongo = MongoClient(config.mongo_uri, tz_aware=True)

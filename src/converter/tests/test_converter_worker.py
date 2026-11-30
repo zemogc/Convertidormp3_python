@@ -59,10 +59,19 @@ class FakeJobs:
     def update(self, job_id, **fields):
         self.doc.update(fields)
 
-    def finish(self, job_id, **fields):
+    def _owned_by(self, attempt):
+        return self.doc["status"] == "processing" and self.doc["attempts"] == attempt
+
+    def transition(self, job_id, attempt, **fields):
+        if not self._owned_by(attempt):
+            return False
+        self.doc.update(fields)
+        return True
+
+    def finish(self, job_id, *, attempt, **fields):
         if self.cancel_on_finish:
             self.doc["cancel_requested"] = True
-        if self.doc.get("cancel_requested"):
+        if not self._owned_by(attempt) or self.doc.get("cancel_requested"):
             return False
         self.doc.update(fields)
         return True
