@@ -13,6 +13,9 @@ FORMATS: dict[str, tuple[int, ...] | None] = {
 }
 DEFAULT_BITRATE = 192
 MAX_TEXT = 200
+# Tope de inicio/fin del recorte. Sin el, "9" * 400 daba inf (Infinity en el JSON de la API,
+# que el navegador no puede leer) y valores enormes salian del rango de -ss/-t de ffmpeg.
+MAX_TIME = 1000 * 3600  # hasta 999:59:59
 _TIME_RE = re.compile(r"^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -28,11 +31,17 @@ def parse_time(value: str) -> float:
         raise OptionsError(f"tiempo invalido: {value!r}")
     a, b, seconds = match.groups()
     hours, minutes = (a, b) if b is not None else (None, a)
+    try:
+        secs, mins, hrs = float(seconds), int(minutes or 0), int(hours or 0)
+    except ValueError as err:  # int() rechaza mas de 4300 cifras
+        raise OptionsError("tiempo fuera de rango (maximo 999:59:59)") from err
     # Solo los segundos sueltos ("90") pueden pasar de 59; "1:75" es un error de tipeo.
-    if (minutes is not None and float(seconds) >= 60) or (hours is not None and int(minutes) >= 60):
+    if (minutes is not None and secs >= 60) or (hours is not None and mins >= 60):
         raise OptionsError(f"tiempo invalido: {value!r} (minutos y segundos van de 0 a 59)")
-    total = float(seconds) + int(minutes or 0) * 60 + int(hours or 0) * 3600
-    return round(total, 3)
+    total = round(secs + mins * 60 + hrs * 3600, 3)
+    if not total < MAX_TIME:  # tambien descarta inf
+        raise OptionsError("tiempo fuera de rango (maximo 999:59:59)")
+    return total
 
 
 def _flag(value) -> bool:

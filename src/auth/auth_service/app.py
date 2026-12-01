@@ -15,6 +15,9 @@ from .db import UserExists, UserRepository, init_schema, make_engine
 _ADDR_CHAR = r'[^@\s:,;<>()\[\]\\"]'
 EMAIL_RE = re.compile(rf"^{_ADDR_CHAR}+@{_ADDR_CHAR}+\.{_ADDR_CHAR}+$")
 MIN_PASSWORD = 8
+# RFC 5321: 254 caracteres. La columna es VARCHAR(255): en PostgreSQL un email mas largo
+# no es IntegrityError sino DataError ("value too long"), que acababa en un 500.
+MAX_EMAIL = 254
 
 # Hash fijo para comparar cuando el usuario no existe: el login tarda lo mismo
 # exista o no la cuenta, asi no se pueden enumerar usuarios por tiempo de respuesta.
@@ -44,7 +47,7 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
             body = {}  # lista, texto o numero: se valida como si faltaran los campos (400)
         email = str(body.get("email", "")).strip().lower()
         password = str(body.get("password", ""))
-        if not EMAIL_RE.match(email):
+        if len(email) > MAX_EMAIL or not EMAIL_RE.match(email):
             return error("email invalido", 400)
         if len(password) < MIN_PASSWORD:
             return error(f"la contrasena debe tener al menos {MIN_PASSWORD} caracteres", 400)
