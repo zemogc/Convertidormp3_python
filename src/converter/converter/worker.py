@@ -154,9 +154,20 @@ class Worker:
         # Videos grabados en streaming (p. ej. .webm del navegador) no traen la
         # duracion en la cabecera; el archivo de salida si, asi que se mide ahi.
         try:
-            return self.ffmpeg.probe(path) or fallback
+            duration = self.ffmpeg.probe(path)
+        except ffmpeg.PermanentError:
+            duration = 0.0  # ffprobe no encuentra audio en la salida
         except Exception:
             return fallback
+        if not duration:
+            # ffmpeg sale con 0 aunque no codifique nada: p. ej. un video de 6 s con audio de
+            # 2 s recortado desde 0:04. Antes el trabajo quedaba "done" con un archivo vacio
+            # (solo cabeceras) y la duracion estimada del recorte.
+            raise ffmpeg.PermanentError(
+                "el resultado no tiene audio: la pista de audio esta vacia "
+                "o termina antes del inicio del recorte"
+            )
+        return duration
 
     def _waveform(self, path: str, total: float, job_id: str) -> list[float] | None:
         # Es un extra visual: si falla, el trabajo igual termina bien.
@@ -197,13 +208,21 @@ class Worker:
         self.jobs.update(
             job["_id"], status="canceled", progress=0.0, cancel_requested=False, error=None
         )
-        try:
-            self.storage.delete_video(job["video_fid"])
-            self.jobs.update(job["_id"], video_fid=None)
-        except Exception:
-            log.exception("No se pudo borrar el video de %s", job["_id"])
+        self._delete_video(job)
 
     def _fail(self, job: dict, reason: str, message: dict, publish: Publish) -> None:
         log.error("Trabajo %s fallo: %s", job["_id"], reason)
         self.jobs.update(job["_id"], status="failed", error=reason)
         publish(self.config.dead_letter_queue, {**message, "error": reason})
+        # Un trabajo fallido ya no se procesa: su video solo ocupaba GridFS hasta que el
+        # usuario lo borrara (y la UI solo lista los 50 trabajos mas recientes).
+        self._delete_video(job)
+
+    def _delete_video(self, job: dict) -> None:
+        if not job.get("video_fid"):
+            return
+        try:
+            self.storage.delete_video(job["video_fid"])
+            self.jobs.update(job["_id"], video_fid=None)
+        except Exception:
+            log.exception("No se pudo borrar el video de %s", job["_id"])

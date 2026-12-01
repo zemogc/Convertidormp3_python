@@ -1,6 +1,7 @@
 """Construccion y ejecucion de comandos ffmpeg/ffprobe con reporte de progreso."""
 
 import json
+import re
 import subprocess
 import tempfile
 from array import array
@@ -23,6 +24,8 @@ LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
 # Forma de onda: cantidad de barras y frecuencia de muestreo usada para calcularla.
 WAVEFORM_POINTS = 160
 WAVEFORM_RATE = 8000
+# Prefijo de contexto de los mensajes de ffmpeg: "[aist#0:0/none @ 0x55d0c3a4b7c0] ".
+_LOG_PREFIX = re.compile(r"^\[[^\]]* @ 0x[0-9a-fA-F]+\]\s*")
 
 
 class PermanentError(Exception):
@@ -159,8 +162,21 @@ def convert(
         code = proc.wait()
         if code != 0:
             err.seek(0)
-            detail = err.read().strip().splitlines()
-            raise FfmpegError(detail[-1] if detail else f"ffmpeg salio con codigo {code}")
+            raise FfmpegError(error_message(err.read(), code))
+
+
+def error_message(stderr: str, code: int) -> str:
+    """Resume el stderr de ffmpeg conservando la causa.
+
+    ffmpeg termina con un resumen generico ("Error opening output files: Invalid argument",
+    "Conversion failed!"); la causa ("no decoder found...") viene en la primera linea.
+    """
+    lines = [_LOG_PREFIX.sub("", line).strip() for line in stderr.splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return f"ffmpeg salio con codigo {code}"
+    cause, summary = lines[0], lines[-1]
+    return cause if cause == summary else f"{cause} ({summary})"
 
 
 def waveform(path: str, duration: float, points: int = WAVEFORM_POINTS) -> list[float]:
