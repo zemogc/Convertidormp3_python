@@ -106,6 +106,18 @@ def create_app(
 
     @app.errorhandler(413)
     def too_large(_):
+        # Werkzeug tambien responde 413 por un campo de texto de mas de MAX_FORM_MEMORY_SIZE
+        # o por demasiadas partes, aunque el cuerpo entero quepa en el limite. Pasa con
+        # `curl -F "file=<video.mp4"` (el video como texto): decir que el archivo supera
+        # 500 MB a quien sube 2 MB lo manda a buscar el problema donde no esta.
+        length, limit = request.content_length, request.max_content_length
+        if length is not None and limit is not None and length <= limit:
+            return error(
+                "un campo de texto del formulario es demasiado grande o hay demasiados "
+                "campos; el video va como archivo en el campo 'file' "
+                "(con curl: -F file=@video.mp4)",
+                413,
+            )
         return error(f"el archivo supera {config.max_upload_mb} MB", 413)
 
     @app.get("/healthz")
@@ -204,7 +216,17 @@ def create_app(
             # concurrente del original la ve en output_in_use, o ya lo borro y
             # lo detectamos aqui y se convierte de nuevo.
             jobs.create(cached)
-            if storage.open_output(hit["output_fid"]) is not None:
+            # Se comprueba que el trabajo de origen sigue vivo, no solo el archivo: un
+            # borrado que ya miro output_in_use (sin ver esta copia) pero aun no llego a
+            # delete_output dejaria la copia apuntando a un audio a punto de desaparecer
+            # (descarga 410). Como el borrado quita el documento ANTES de mirar
+            # output_in_use, o lo vemos borrado aqui, o el vio esta copia y conserva el audio.
+            source = jobs.get(hit["_id"])
+            if (
+                source is not None
+                and source.get("output_fid") == hit["output_fid"]
+                and storage.open_output(hit["output_fid"]) is not None
+            ):
                 metrics.JOBS_CREATED.labels(options["format"], "true").inc()
                 return jsonify(_public(cached)), 200
             jobs.delete(job["_id"])
@@ -254,13 +276,18 @@ def create_app(
         if not job:
             return error("trabajo no encontrado", 404)
         result = jobs.cancel(job_id)
-        if result is None:
-            return error("el trabajo ya termino", 409)
         if result == "canceled" and job.get("video_fid"):
             # Nadie lo va a procesar: el converter descarta trabajos cancelados.
             storage.delete_video(job["video_fid"])
             jobs.update(job_id, video_fid=None)
-        return jsonify(_public(jobs.get(job_id))), 202 if result == "canceling" else 200
+        # Otra peticion (otra pestaña, un script) puede borrarlo en cuanto queda cancelado:
+        # sin esta comprobacion _public(None) daba 500.
+        current = jobs.get(job_id)
+        if current is None:
+            return error("trabajo no encontrado", 404)
+        if result is None:
+            return error("el trabajo ya termino", 409)
+        return jsonify(_public(current)), 202 if result == "canceling" else 200
 
     @app.delete("/api/jobs/<job_id>")
     @require_auth

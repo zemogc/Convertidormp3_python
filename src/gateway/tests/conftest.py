@@ -79,10 +79,14 @@ class FakeJobs:
         return None
 
     def update(self, job_id, **fields):
-        self.docs[job_id].update(fields, updated_at=utcnow())
+        # Como update_one de Mongo: un documento que ya no existe no es un error.
+        if job_id in self.docs:
+            self.docs[job_id].update(fields, updated_at=utcnow())
 
     def cancel(self, job_id):
-        job = self.docs[job_id]
+        job = self.docs.get(job_id)
+        if job is None:
+            return None
         if job["status"] == "queued":
             job.update(status="canceled", progress=0.0, error=None)
             return "canceled"
