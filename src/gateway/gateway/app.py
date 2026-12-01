@@ -31,6 +31,9 @@ MIME_TYPES = {
 FINAL_STATES = {"done", "failed", "canceled"}
 ACTIVE_STATES = {"queued", "processing"}
 _UNSAFE_NAME = re.compile(r"[^\w\-. ]+", re.UNICODE)
+# Los sistemas de archivos admiten 255 bytes por nombre (ext4, APFS) o 255 caracteres (NTFS);
+# se deja margen para la extension y el " (1)" que agrega el navegador a los duplicados.
+MAX_STEM_BYTES = 200
 
 
 def create_app(
@@ -368,6 +371,9 @@ def _keep_marks(match: re.Match) -> str:
 def _output_name(filename: str, fmt: str) -> str:
     stem = unicodedata.normalize("NFC", PurePath(filename.replace("\\", "/")).stem)
     stem = _UNSAFE_NAME.sub(_keep_marks, stem).strip(" ._")
+    # Recorte en bytes UTF-8 sin partir un caracter: con un nombre de 300 caracteres la
+    # descarga fallaba ("curl -OJ": Failed writing header; File name too long).
+    stem = stem.encode()[:MAX_STEM_BYTES].decode(errors="ignore").rstrip(" ._")
     return f"{stem or 'audio'}.{fmt}"
 
 
