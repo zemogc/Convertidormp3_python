@@ -252,3 +252,25 @@ def test_ogg_accepts_allowed_bitrates_with_mono_or_surround_audio(
     total = ffmpeg.clip_duration(ffmpeg.probe(str(video)), options)
     ffmpeg.convert(str(video), str(out), options, total, lambda _: None)
     assert out.stat().st_size > 0
+
+
+@needs_ffmpeg
+def test_ffmpeg_error_keeps_the_cause_not_only_the_summary(tmp_path):
+    # WAV con un codec que ffmpeg no sabe decodificar (etiqueta 0x1234): ffprobe ve una pista
+    # de audio, pero ffmpeg termina con "Error opening output files: Invalid argument" y la
+    # causa real ("no decoder found") estaba en una linea anterior que se descartaba.
+    import struct
+
+    data = b"\x00" * 8000
+    fmt = struct.pack("<HHIIHH", 0x1234, 1, 8000, 8000, 1, 8)
+    riff = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    riff += b"data" + struct.pack("<I", len(data)) + data
+    src = tmp_path / "input"
+    src.write_bytes(b"RIFF" + struct.pack("<I", len(riff)) + riff)
+
+    total = ffmpeg.clip_duration(ffmpeg.probe(str(src)), opts())
+    with pytest.raises(ffmpeg.FfmpegError) as err:
+        ffmpeg.convert(str(src), str(tmp_path / "out.mp3"), opts(), total, lambda _: None)
+    message = str(err.value)
+    assert "no decoder found" in message, message
+    assert " @ 0x" not in message  # sin direcciones de memoria del log de ffmpeg

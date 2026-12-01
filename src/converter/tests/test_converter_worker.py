@@ -309,3 +309,40 @@ def test_a_redelivery_after_the_last_attempt_goes_to_the_dead_letter_queue():
     assert ff.calls == 0
     assert jobs.doc["status"] == "failed"
     assert published and published[0][0] == CONFIG.dead_letter_queue
+
+
+@pytest.mark.parametrize(
+    "jobs,ff",
+    [
+        (FakeJobs(), FakeFfmpeg(fail=PermanentError("el archivo no tiene pista de audio"))),
+        (FakeJobs(attempts=2), FakeFfmpeg(fail=RuntimeError("boom"))),  # ultimo intento
+        (FakeJobs(status="processing", attempts=CONFIG.max_attempts), _KilledFfmpeg()),
+    ],
+    ids=["permanente", "agota-intentos", "reentrega-tras-caida"],
+)
+def test_definitive_failure_frees_the_uploaded_video(jobs, ff):
+    # Un trabajo fallido no se vuelve a procesar: su video solo ocupaba GridFS (hasta 500 MB)
+    # hasta que el usuario lo borrara, y la lista solo muestra los 50 trabajos mas recientes.
+    storage, _ = run(jobs, ff)
+    assert jobs.doc["status"] == "failed"
+    assert storage.videos == {}
+    assert jobs.doc["video_fid"] is None
+
+
+def test_transient_failure_keeps_the_video_for_the_retry():
+    jobs = FakeJobs()
+    storage, _ = run(jobs, FakeFfmpeg(fail=RuntimeError("mongo caido")))
+    assert jobs.doc["status"] == "queued"
+    assert storage.videos == {"vid1": b"video-bytes"}
+    assert jobs.doc["video_fid"] == "vid1"
+
+
+def test_failure_is_recorded_even_if_the_video_cannot_be_deleted():
+    class BrokenStorage(FakeStorage):
+        def delete_video(self, fid):
+            raise ConnectionError("GridFS no responde")
+
+    jobs = FakeJobs()
+    _, published = run(jobs, FakeFfmpeg(fail=PermanentError("sin audio")), storage=BrokenStorage())
+    assert jobs.doc["status"] == "failed"
+    assert [q for q, _ in published] == [CONFIG.dead_letter_queue]
