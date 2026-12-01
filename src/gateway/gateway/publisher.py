@@ -8,6 +8,13 @@ from pika.exceptions import AMQPError
 log = logging.getLogger(__name__)
 
 
+# Con el broker en alarma de memoria o disco, RabbitMQ deja de leer a quien publica y el
+# publish espera el confirm sin fin: sin estos topes el hilo de la subida no volvia nunca y
+# los demas se apilaban en el lock hasta colgar el gateway entero (gthread no los mata).
+BLOCKED_TIMEOUT_S = 15
+LOCK_TIMEOUT_S = 30
+
+
 class QueueUnavailable(Exception):
     pass
 
@@ -21,7 +28,13 @@ class Publisher:
     """
 
     def __init__(self, host: str):
-        self.params = pika.ConnectionParameters(host=host, connection_attempts=3, retry_delay=1)
+        self.params = pika.ConnectionParameters(
+            host=host,
+            connection_attempts=3,
+            retry_delay=1,
+            blocked_connection_timeout=BLOCKED_TIMEOUT_S,
+        )
+        self.lock_timeout = LOCK_TIMEOUT_S
         self._conn = None
         self._channel = None
         self._declared: set[str] = set()
@@ -43,7 +56,10 @@ class Publisher:
         props = pika.BasicProperties(
             delivery_mode=pika.DeliveryMode.Persistent, content_type="application/json"
         )
-        with self._lock:
+        if not self._lock.acquire(timeout=self.lock_timeout):
+            log.warning("Otra publicacion en %s sigue atascada; se responde 503", queue)
+            raise QueueUnavailable(queue)
+        try:
             for attempt in (1, 2):
                 try:
                     self._channel_for(queue).basic_publish("", queue, body, props)
@@ -52,3 +68,5 @@ class Publisher:
                     log.warning("Fallo publicando en %s (intento %d): %r", queue, attempt, err)
                     self._conn = None
             raise QueueUnavailable(queue)
+        finally:
+            self._lock.release()

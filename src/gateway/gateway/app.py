@@ -10,6 +10,7 @@ from pathlib import PurePath
 from urllib.parse import quote
 
 from flask import Flask, Response, g, jsonify, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from . import metrics
 from .auth_client import AuthClient, AuthUnavailable
@@ -31,6 +32,8 @@ MIME_TYPES = {
 FINAL_STATES = {"done", "failed", "canceled"}
 ACTIVE_STATES = {"queued", "processing"}
 _UNSAFE_NAME = re.compile(r"[^\w\-. ]+", re.UNICODE)
+# Un registro es un email y una clave: sobra con 16 KB (sin esto valia el limite de subidas).
+REGISTER_MAX_BYTES = 16 * 1024
 
 
 def create_app(
@@ -81,6 +84,16 @@ def create_app(
 
         return wrapper
 
+    def active_limit_reached():
+        metrics.JOBS_REJECTED.labels("active_limit").inc()
+        resp = error(
+            f"ya tienes {config.max_active_jobs} conversiones en curso; "
+            "espera a que termine alguna",
+            429,
+        )
+        resp[0].headers["Retry-After"] = "10"
+        return resp
+
     def owned_job(job_id: str):
         job = jobs.get(job_id)
         # 404 tambien para trabajos ajenos: no revelamos que existen.
@@ -125,7 +138,14 @@ def create_app(
 
     @app.post("/api/register")
     def register():
-        body = request.get_json(silent=True)
+        # Sin autenticar, heredaba MAX_CONTENT_LENGTH de las subidas (500 MB): un solo POST
+        # cargaba el JSON entero en el gateway (limite de 512 Mi) y luego en auth (256 Mi).
+        # El limite por peticion tambien corta cuerpos chunked (sin Content-Length) al leer.
+        request.max_content_length = REGISTER_MAX_BYTES
+        try:
+            body = request.get_json(silent=True)
+        except RequestEntityTooLarge:
+            return error("la solicitud de registro es demasiado grande", 413)
         # Un JSON que no es objeto (lista, texto) no tiene .get: seria un 500.
         if not isinstance(body, dict):
             return error("se esperaba un objeto JSON con email y password", 400)
@@ -211,17 +231,18 @@ def create_app(
 
         # Los resultados de cache son gratis; el limite solo frena conversiones reales.
         if jobs.count_active(g.user) >= config.max_active_jobs:
-            metrics.JOBS_REJECTED.labels("active_limit").inc()
-            resp = error(
-                f"ya tienes {config.max_active_jobs} conversiones en curso; "
-                "espera a que termine alguna",
-                429,
-            )
-            resp[0].headers["Retry-After"] = "10"
-            return resp
+            return active_limit_reached()
 
         job["video_fid"] = storage.put_video(upload.stream, upload.filename, upload.mimetype)
         jobs.create(job)
+        # El conteo de arriba no basta: dos subidas a la vez (la UI sube de a 2, otra pestaña)
+        # lo pasan antes de que alguna cree su trabajo, y guardar el video tarda segundos.
+        # Se vuelve a contar con el trabajo ya creado: en la carrera pueden rechazarse las
+        # dos, pero nunca se supera el limite.
+        if jobs.count_active(g.user) > config.max_active_jobs:
+            jobs.delete(job["_id"])
+            storage.delete_video(job["video_fid"])
+            return active_limit_reached()
         try:
             publisher.publish(
                 config.video_queue,
