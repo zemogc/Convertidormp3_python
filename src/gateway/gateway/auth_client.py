@@ -34,4 +34,8 @@ class AuthClient:
 
     def validate(self, token: str) -> dict | None:
         status, body = self._post("/validate", headers={"Authorization": f"Bearer {token}"})
+        # Un 5xx (auth caido detras de un proxy, error interno) no dice nada del token: como
+        # 401 la UI cerraba la sesion de todos los usuarios; como 503 reintentan luego.
+        if status >= 500:
+            raise AuthUnavailable(f"auth respondio {status}")
         return body if status == 200 else None

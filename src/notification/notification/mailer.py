@@ -1,4 +1,5 @@
 import smtplib
+import ssl
 from email.message import EmailMessage
 from html import escape
 
@@ -30,7 +31,9 @@ def send(config: Config, msg: EmailMessage) -> None:
     smtp = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=15)
     try:
         if config.smtp_starttls:
-            smtp.starttls()
+            # Sin contexto, smtplib no valida el certificado ni el nombre del servidor: un
+            # intermediario podia hacerse pasar por el SMTP y quedarse con SMTP_PASSWORD.
+            smtp.starttls(context=ssl.create_default_context())
         if config.smtp_user:
             smtp.login(config.smtp_user, config.smtp_password or "")
         smtp.send_message(msg)

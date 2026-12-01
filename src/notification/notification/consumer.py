@@ -1,5 +1,6 @@
 import json
 import logging
+import smtplib
 import time
 
 import pika
@@ -8,6 +9,16 @@ from . import mailer
 from .config import Config
 
 log = logging.getLogger("notification")
+
+
+def is_permanent(err: Exception) -> bool:
+    """True si el servidor SMTP rechazo el envio de forma definitiva (codigo 5xx)."""
+    if isinstance(err, smtplib.SMTPRecipientsRefused):
+        return all(code >= 500 for code, _ in err.recipients.values())
+    if isinstance(err, smtplib.SMTPResponseException):
+        return err.smtp_code >= 500
+    # El destinatario necesita SMTPUTF8 y el servidor no lo ofrece: tampoco cambia al reintentar.
+    return isinstance(err, smtplib.SMTPNotSupportedError)
 
 
 def handle(config: Config, body: bytes, headers: dict | None, send=mailer.send) -> str:
@@ -24,6 +35,9 @@ def handle(config: Config, body: bytes, headers: dict | None, send=mailer.send) 
         send(config, msg)
     except Exception as err:
         attempt = int((headers or {}).get("x-attempt", 1))
+        if is_permanent(err):
+            log.error("Email para %s rechazado por el servidor: %s", msg["To"], err)
+            return "drop"
         if attempt >= config.max_attempts:
             log.error("Email para %s descartado tras %d intentos: %s", msg["To"], attempt, err)
             return "drop"
