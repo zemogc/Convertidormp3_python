@@ -1,5 +1,6 @@
 """Construccion y ejecucion de comandos ffmpeg/ffprobe con reporte de progreso."""
 
+import functools
 import json
 import re
 import subprocess
@@ -26,6 +27,11 @@ WAVEFORM_POINTS = 160
 WAVEFORM_RATE = 8000
 # Prefijo de contexto de los mensajes de ffmpeg: "[aist#0:0/none @ 0x55d0c3a4b7c0] ".
 _LOG_PREFIX = re.compile(r"^\[[^\]]* @ 0x[0-9a-fA-F]+\]\s*")
+# Demuxers de manifiestos y listas: abren las URLs o archivos que trae el texto subido. Un
+# manifiesto MPEG-DASH hacia que ffprobe pidiera cualquier URL desde el cluster (SSRF), y el
+# demuxer dash ignora -protocol_whitelist, asi que se excluyen por formato.
+_UNSAFE_DEMUXERS = {"dash", "hls", "applehttp", "concat", "imf", "sdp", "rtp", "rtsp"}
+_DEMUXER_FLAGS = re.compile(r"^[DEd.]+$")
 
 
 class PermanentError(Exception):
@@ -40,11 +46,37 @@ class Canceled(Exception):
     """El usuario cancelo el trabajo mientras se convertia."""
 
 
+@functools.cache
+def input_formats() -> str:
+    """Lista para -format_whitelist: todos los demuxers de este ffmpeg salvo los de manifiestos."""
+    try:
+        listing = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-demuxers"], capture_output=True, text=True
+        ).stdout
+    except OSError:
+        return ""
+    _, _, rows = listing.partition("--")
+    names = []
+    for row in rows.splitlines():
+        # " D  mov,mp4,m4a,3gp,3g2,mj2 QuickTime / MOV" (ffmpeg 7 agrega la columna "d").
+        words = [w for w in row.split() if not _DEMUXER_FLAGS.match(w)]
+        if words and not _UNSAFE_DEMUXERS & set(words[0].split(",")):
+            names.append(words[0])
+    return ",".join(names)
+
+
+def _safe_input() -> list[str]:
+    """Opciones de entrada que impiden a un archivo subido abrir otros recursos."""
+    formats = input_formats()
+    return ["-format_whitelist", formats] if formats else []
+
+
 def probe(path: str) -> float:
     """Devuelve la duracion en segundos. Falla si el archivo no tiene audio."""
     result = subprocess.run(
         [
             "ffprobe",
+            *_safe_input(),
             "-v",
             "error",
             "-print_format",
@@ -77,7 +109,7 @@ def scan_duration(path: str) -> float:
     """
     result = subprocess.run(
         [
-            "ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0",
+            "ffmpeg", "-v", "error", "-nostdin", *_safe_input(), "-i", path, "-map", "0:a:0",
             "-c", "copy", "-f", "null", "-progress", "pipe:1", "-",
         ],
         capture_output=True,
@@ -103,7 +135,7 @@ def clip_duration(total: float, options: dict) -> float:
 def build_command(src: str, dst: str, options: dict) -> list[str]:
     fmt = options["format"]
     start, end = options.get("start"), options.get("end")
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error", *_safe_input()]
     # -ss/-t antes de -i: busqueda rapida, ffmpeg no decodifica lo que se descarta.
     # Decimal fijo: ":g" pasa a notacion exponencial desde 1e6 s (ffmpeg la rechaza)
     # y recorta a 6 cifras (3:00:00.25 salia como 10800.2).

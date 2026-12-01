@@ -54,6 +54,11 @@ class Worker:
             # Re-entrega tras morir el worker a mitad de la conversion (OOMKill, desalojo): el
             # except de abajo nunca corrio, asi que sin esto se convertia sin limite y el trabajo
             # quedaba en processing para siempre, contando para el limite de activos del usuario.
+            if job.get("cancel_requested"):
+                # El usuario cancelo antes de la caida: es una cancelacion, no un fallo.
+                metrics.JOBS.labels("canceled").inc()
+                self._canceled(job)
+                return
             metrics.JOBS.labels("failed").inc()
             reason = f"fallo tras {attempt - 1} intentos: el worker se detuvo durante la conversion"
             self._fail(job, reason, message, publish)
@@ -73,6 +78,12 @@ class Worker:
             return
         except Exception as err:
             log.exception("Trabajo %s fallo en el intento %d", job_id, attempt)
+            if self._cancel_requested_safely(job_id):
+                # Si ffmpeg cae despues de que el usuario cancelo, gana la cancelacion: antes
+                # volvia a la cola ("Reintentando") o, en el ultimo intento, quedaba "failed".
+                metrics.JOBS.labels("canceled").inc()
+                self._canceled(job)
+                return
             if attempt >= self.config.max_attempts:
                 metrics.JOBS.labels("failed").inc()
                 self._fail(job, f"fallo tras {attempt} intentos: {err}", message, publish)
@@ -149,6 +160,14 @@ class Worker:
     def _check_canceled(self, job_id: str) -> None:
         if self.jobs.cancel_requested(job_id):
             raise ffmpeg.Canceled()
+
+    def _cancel_requested_safely(self, job_id: str) -> bool:
+        # El error puede ser Mongo caido: entonces se sigue con el reintento de siempre.
+        try:
+            return self.jobs.cancel_requested(job_id)
+        except Exception:
+            log.exception("No se pudo consultar la cancelacion de %s", job_id)
+            return False
 
     def _output_duration(self, path: str, fallback: float) -> float:
         # Videos grabados en streaming (p. ej. .webm del navegador) no traen la
