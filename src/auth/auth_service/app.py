@@ -45,8 +45,12 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             body = {}  # lista, texto o numero: se valida como si faltaran los campos (400)
-        email = str(body.get("email", "")).strip().lower()
-        password = str(body.get("password", ""))
+        email, password = body.get("email", ""), body.get("password", "")
+        # str() convertia cualquier tipo en texto: {"password": [1, 2, 3]} se guardaba como la
+        # contrasena "[1, 2, 3]" (201) y la persona no podia entrar con la que creia haber puesto.
+        if not isinstance(email, str) or not isinstance(password, str):
+            return error("email y password deben ser texto", 400)
+        email = email.strip().lower()
         if len(email) > MAX_EMAIL or not EMAIL_RE.match(email):
             return error("email invalido", 400)
         if len(password) < MIN_PASSWORD:

@@ -65,6 +65,20 @@ def test_register_validation(client, email, password):
     assert register(client, email, password).status_code == 400
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"email": "ana@example.com", "password": [1, 2, 3]},
+        {"email": "ana@example.com", "password": 123456789},
+        {"email": ["ana@example.com"], "password": "supersecreta"},
+        {"email": "ana@example.com", "password": None},
+    ],
+)
+def test_register_rejects_non_text_fields(client, body):
+    assert client.post("/register", json=body).status_code == 400
+    assert client.post("/login", headers=basic("ana@example.com", "[1, 2, 3]")).status_code == 401
+
+
 @pytest.mark.parametrize("body", [["ana@example.com", "supersecreta"], "ana@example.com", 7])
 def test_register_rejects_non_object_json(client, body):
     assert client.post("/register", json=body).status_code == 400
