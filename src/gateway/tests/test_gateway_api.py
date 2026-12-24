@@ -85,6 +85,16 @@ def test_upload_validation(client, ana, upload):
     assert upload(ana, format="exe").status_code == 400
 
 
+def test_empty_upload_is_rejected_without_queueing(client, deps, ana, upload):
+    # Un archivo de 0 bytes no es un video: antes ocupaba un cupo y fallaba luego en ffmpeg.
+    resp = upload(ana, data=b"")
+    assert resp.status_code == 400
+    assert "vacio" in resp.json["error"]
+    assert deps["publisher"].messages == []
+    assert deps["storage"].videos == {}
+    assert deps["jobs"].docs == {}
+
+
 def test_upload_too_large(client, ana, upload):
     resp = upload(ana, data=b"x" * (2 * 1024 * 1024))
     assert resp.status_code == 413

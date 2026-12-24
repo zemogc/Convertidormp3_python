@@ -166,6 +166,8 @@ def create_app(
             return error(str(err), 400)
 
         content_hash, size = _sha256(upload.stream)
+        if size == 0:
+            return error("el archivo esta vacio", 400)
         cache_key = hashlib.sha256(
             f"{content_hash}:{json.dumps(options, sort_keys=True)}".encode()
         ).hexdigest()
