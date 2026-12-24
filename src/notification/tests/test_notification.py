@@ -45,6 +45,14 @@ def test_handle_drops_malformed_messages():
     assert handle(CONFIG, b'{"job_id": "x"}', None, send=failing_send) == "drop"
 
 
+def test_handle_drops_fields_that_are_not_text():
+    # Un campo nulo o numerico hacia fallar el escape HTML con AttributeError, que escapaba de
+    # handle: el consumidor caia y RabbitMQ reentregaba el mismo mensaje en bucle.
+    for campo, valor in [("job_id", None), ("job_id", 42), ("output_name", None), ("username", 7)]:
+        mensaje = {**json.loads(BODY), campo: valor}
+        assert handle(CONFIG, json.dumps(mensaje).encode(), None, send=failing_send) == "drop"
+
+
 def smtp_server(quit_reply: bytes):
     """Servidor SMTP minimo en un hilo: acepta un mensaje y responde QUIT con quit_reply."""
     listener = socket.create_server(("127.0.0.1", 0))

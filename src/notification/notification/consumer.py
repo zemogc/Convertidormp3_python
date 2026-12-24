@@ -14,9 +14,12 @@ def handle(config: Config, body: bytes, headers: dict | None, send=mailer.send) 
     """Envia el email. Devuelve 'ack', 'retry' o 'drop'."""
     try:
         message = json.loads(body)
-        msg = mailer.build_message(
-            config, message["username"], message["job_id"], message["output_name"]
-        )
+        fields = (message["username"], message["job_id"], message["output_name"])
+        # Un campo nulo o numerico romperia el escape HTML con AttributeError, que no se captura
+        # aqui: el consumidor caeria y RabbitMQ reentregaria el mensaje en bucle.
+        if not all(isinstance(value, str) for value in fields):
+            raise TypeError("username, job_id y output_name deben ser texto")
+        msg = mailer.build_message(config, *fields)
     except (ValueError, KeyError, TypeError):
         log.error("Mensaje invalido descartado: %r", body[:200])
         return "drop"
