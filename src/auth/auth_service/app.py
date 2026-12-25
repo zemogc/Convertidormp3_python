@@ -11,8 +11,9 @@ from .config import Config
 from .db import UserExists, UserRepository, init_schema, make_engine
 
 # Sin los especiales de RFC 5322: ':' rompe el login Basic (usuario:clave) y
-# ',' ';' '<' '>' '"' '(' ')' parten la cabecera To en varios destinatarios.
-_ADDR_CHAR = r'[^@\s:,;<>()\[\]\\"]'
+# ',' ';' '<' '>' '"' '(' ')' parten la cabecera To en varios destinatarios. Tampoco caracteres
+# de control: PostgreSQL rechaza el NUL en un campo de texto y el registro respondia 500.
+_ADDR_CHAR = r'[^@\s:,;<>()\[\]\\"\x00-\x1f\x7f]'
 EMAIL_RE = re.compile(rf"^{_ADDR_CHAR}+@{_ADDR_CHAR}+\.{_ADDR_CHAR}+$")
 MIN_PASSWORD = 8
 # RFC 5321: 254 caracteres. La columna es VARCHAR(255): en PostgreSQL un email mas largo
@@ -66,7 +67,10 @@ def create_app(config: Config | None = None, engine: Engine | None = None) -> Fl
         auth = request.authorization
         if not auth or not auth.username or not auth.password:
             return error("faltan credenciales", 401)
-        user = repo.get(auth.username.strip().lower())
+        username = auth.username.strip().lower()
+        # Ningun usuario puede tener un NUL en el email, y PostgreSQL lo rechaza en la consulta
+        # (500): se responde como a un usuario inexistente, comparando igual con el hash fijo.
+        user = None if "\x00" in username else repo.get(username)
         valid = check_password_hash(user.password_hash if user else _DUMMY_HASH, auth.password)
         if not user or not valid:
             return error("credenciales invalidas", 401)
