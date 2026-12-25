@@ -203,6 +203,17 @@ def test_malformed_message_goes_to_dlq(body):
     assert [q for q, _ in published] == ["video.dlq"]
 
 
+@pytest.mark.parametrize("job_id", [{"$ne": None}, {"$gt": ""}, 42, None, ["job1"]])
+def test_job_id_that_is_not_text_goes_to_dlq_without_querying(job_id):
+    # En Mongo {"_id": {"$ne": None}} encuentra cualquier trabajo: un mensaje asi convertia
+    # (y marcaba como procesado) el trabajo de otra persona en lugar de descartarse.
+    jobs = FakeJobs()
+    jobs.get = jobs.start = lambda _id: pytest.fail(f"consulto Mongo con {_id!r}")
+    _, published = run(jobs, FakeFfmpeg(), body=json.dumps({"job_id": job_id}))
+    assert [q for q, _ in published] == ["video.dlq"]
+    assert jobs.doc["status"] == "queued" and jobs.doc["attempts"] == 0
+
+
 def test_waveform_failure_does_not_fail_the_job():
     jobs = FakeJobs()
     _, published = run(jobs, FakeFfmpeg(fail="waveform"))

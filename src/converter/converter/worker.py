@@ -32,6 +32,10 @@ class Worker:
         try:
             message = json.loads(body)
             job_id = message["job_id"]
+            # Un operador como {"$ne": null} haria que Mongo encontrara cualquier trabajo y se
+            # convirtiera el de otra persona; un numero o null nunca es un id valido.
+            if not isinstance(job_id, str):
+                raise TypeError("job_id debe ser texto")
         except (ValueError, KeyError, TypeError):
             log.error("Mensaje invalido descartado: %r", body[:200])
             publish(self.config.dead_letter_queue, {"raw": body.decode(errors="replace")})
