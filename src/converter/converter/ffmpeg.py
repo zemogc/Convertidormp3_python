@@ -1,6 +1,7 @@
 """Construccion y ejecucion de comandos ffmpeg/ffprobe con reporte de progreso."""
 
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -62,11 +63,15 @@ def probe(path: str) -> float:
     if not any(s.get("codec_type") == "audio" for s in info.get("streams", [])):
         raise PermanentError("el archivo no tiene pista de audio")
     try:
-        return float(info["format"]["duration"])
-    except (KeyError, ValueError):
-        # Grabaciones en streaming (.webm del navegador, .mkv por pipe) no traen
-        # la duracion en la cabecera: se mide recorriendo el audio.
-        return scan_duration(path)
+        duration = float(info["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        duration = math.nan
+    # Grabaciones en streaming (.webm del navegador, .mkv por pipe) no traen la duracion
+    # en la cabecera, y archivos danados la traen como nan, inf o negativa (llegaba asi al
+    # JSON de la API y al contador de segundos): en esos casos se mide recorriendo el audio.
+    if math.isfinite(duration) and duration > 0:
+        return duration
+    return scan_duration(path)
 
 
 def scan_duration(path: str) -> float:
