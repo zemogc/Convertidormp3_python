@@ -149,8 +149,12 @@ def convert(
 ) -> None:
     cmd = build_command(src, dst, options)
     # stderr a un archivo: si fuera un pipe sin leer podria llenarse y bloquear ffmpeg.
-    with tempfile.TemporaryFile(mode="w+") as err:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
+    # El "with" de Popen cierra el pipe de -progress al salir; antes quedaba abierto hasta
+    # que lo recogia el recolector (ResourceWarning: unclosed file) en cada conversion.
+    with (
+        tempfile.TemporaryFile(mode="w+") as err,
+        subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True) as proc,
+    ):
         assert proc.stdout is not None
         try:
             parse_progress(proc.stdout, total, on_progress)

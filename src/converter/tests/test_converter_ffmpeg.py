@@ -274,3 +274,42 @@ def test_ffmpeg_error_keeps_the_cause_not_only_the_summary(tmp_path):
     message = str(err.value)
     assert "no decoder found" in message, message
     assert " @ 0x" not in message  # sin direcciones de memoria del log de ffmpeg
+
+
+@pytest.mark.parametrize(
+    ("script", "on_progress", "raises"),
+    [
+        ("print('progress=end')", lambda _: None, None),
+        ("import sys; sys.exit(1)", lambda _: None, ffmpeg.FfmpegError),
+        (
+            "print('out_time_us=1000000', flush=True); import time; time.sleep(30)",
+            None,
+            ffmpeg.Canceled,
+        ),
+    ],
+    ids=["ok", "error", "cancelado"],
+)
+def test_convert_closes_ffmpeg_stdout_pipe(monkeypatch, script, on_progress, raises):
+    # El pipe de -progress quedaba abierto hasta que el recolector lo encontraba
+    # (ResourceWarning: unclosed file) en cada conversion del worker.
+    import sys
+
+    procs = []
+
+    class SpyPopen(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            procs.append(self)
+
+    def cancel(_):
+        raise ffmpeg.Canceled()
+
+    monkeypatch.setattr(ffmpeg, "build_command", lambda *_: [sys.executable, "-c", script])
+    monkeypatch.setattr(ffmpeg.subprocess, "Popen", SpyPopen)
+    if raises:
+        with pytest.raises(raises):
+            ffmpeg.convert("in", "out.mp3", opts(), 10.0, on_progress or cancel)
+    else:
+        ffmpeg.convert("in", "out.mp3", opts(), 10.0, on_progress)
+    assert procs and procs[0].stdout.closed
+    assert procs[0].returncode is not None
