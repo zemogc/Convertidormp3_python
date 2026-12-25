@@ -331,13 +331,13 @@ python -m venv .venv
 .venv/Scripts/activate          # Windows  (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements-dev.txt
 
-pytest                          # 183 tests unitarios, sin Docker (22 requieren ffmpeg)
+pytest                          # 202 tests unitarios, sin Docker (22 requieren ffmpeg)
 ruff check src scripts          # estilo
 ```
 
 Los tests unitarios no necesitan Mongo, RabbitMQ ni Postgres: los servicios reciben sus dependencias por inyección y los tests usan fakes en memoria (SQLite para auth).
 
-Los 22 tests que llaman a ffmpeg de verdad se saltan si no está instalado; entre ellos hay uno que verifica que tras cancelar no queda ningún proceso `ffmpeg` vivo. Para correr los 67 tests del converter dentro de su imagen:
+Los 22 tests que llaman a ffmpeg de verdad se saltan si no está instalado; entre ellos hay uno que verifica que tras cancelar no queda ningún proceso `ffmpeg` vivo. Para correr los 70 tests del converter dentro de su imagen:
 
 ```bash
 docker compose run --rm --no-deps --user root -v "$PWD/src/converter:/app" converter \
