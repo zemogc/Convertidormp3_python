@@ -92,3 +92,18 @@ def test_quit_error_after_delivery_does_not_resend():
     assert handle(config, BODY, None) == "ack"
     thread.join(5)
     assert received == [True]
+
+
+def test_build_message_lleva_fecha_y_message_id(monkeypatch):
+    # Sin cabecera Date (obligatoria en RFC 5322) el cliente de correo ordenaba el aviso por la
+    # hora de llegada o lo mostraba sin fecha, y los filtros antispam lo penalizan (MISSING_DATE).
+    from datetime import UTC, datetime
+    from email.utils import parsedate_to_datetime
+
+    from notification import mailer
+
+    instante = datetime(2027, 1, 1, 2, 30, tzinfo=UTC)
+    monkeypatch.setattr(mailer, "utcnow", lambda: instante)
+    msg = build_message(CONFIG, "ana@example.com", "abc123", "cancion.mp3")
+    assert parsedate_to_datetime(msg["Date"]) == instante
+    assert msg["Message-ID"].startswith("<") and msg["Message-ID"].endswith("@convertidor.local>")

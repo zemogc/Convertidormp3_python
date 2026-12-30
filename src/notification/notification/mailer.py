@@ -1,8 +1,14 @@
 import smtplib
+from datetime import UTC, datetime
 from email.message import EmailMessage
+from email.utils import format_datetime, make_msgid, parseaddr
 from html import escape
 
 from .config import Config
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 def build_message(config: Config, to: str, job_id: str, output_name: str) -> EmailMessage:
@@ -11,6 +17,11 @@ def build_message(config: Config, to: str, job_id: str, output_name: str) -> Ema
     msg["Subject"] = f"Tu audio esta listo: {output_name}"
     msg["From"] = config.mail_from
     msg["To"] = to
+    # Date y Message-ID son obligatorios (RFC 5322); sin ellos el aviso llega sin fecha o
+    # se ordena por la hora de llegada, y los filtros antispam lo penalizan.
+    msg["Date"] = format_datetime(utcnow())
+    dominio = parseaddr(config.mail_from)[1].rpartition("@")[2] or "convertidor.local"
+    msg["Message-ID"] = make_msgid(domain=dominio)
     msg.set_content(
         f"Hola,\n\nTerminamos de convertir tu archivo. Ya puedes descargar "
         f"{output_name} desde:\n\n{link}\n\nID del trabajo: {job_id}\n"

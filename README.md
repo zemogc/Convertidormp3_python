@@ -331,7 +331,7 @@ python -m venv .venv
 .venv/Scripts/activate          # Windows  (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements-dev.txt
 
-pytest                          # 209 tests unitarios, sin Docker (22 requieren ffmpeg)
+pytest                          # 210 tests unitarios, sin Docker (22 requieren ffmpeg)
 ruff check src scripts          # estilo
 ```
 
